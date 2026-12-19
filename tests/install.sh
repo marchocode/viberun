@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # No root, network, Docker or package manager required. Run with Bash 4+.
 set -euo pipefail
-source "$(dirname "$0")/../install.sh"
+root=$(cd "$(dirname "$0")/.." && pwd)
+source "$root/install.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
@@ -22,7 +23,6 @@ docker(){
   case "$*" in
     'compose version') [[ -e compose ]];;
     'compose up --help') if [[ -e modern ]]; then echo --wait-timeout; fi;;
-    'buildx version') [[ -e buildx ]];;
     info) [[ -e engine && -e cli ]];;
     *) fail "Unexpected docker command $*";;
   esac
@@ -47,7 +47,6 @@ apt-get(){
       docker-ce|docker.io) touch engine;;
       docker-ce-cli) touch cli;;
       docker-compose*) touch compose modern;;
-      docker-buildx*) touch buildx;;
     esac
   done
 }
@@ -58,25 +57,25 @@ if (ensure_dependencies --check); then exit 1; fi
 ensure_dependencies --deps-only
 [[ -e repo && ! -e state ]]
 grep -qx 'install -y --no-remove util-linux curl' apt.log
-grep -qx 'install -y --no-remove docker-ce containerd.io docker-ce-cli docker-compose-plugin docker-buildx-plugin' apt.log
+grep -qx 'install -y --no-remove docker-ce containerd.io docker-ce-cli docker-compose-plugin' apt.log
 cp apt.log before
 ensure_dependencies --check
 ensure_dependencies --deps-only
 cmp before apt.log
 
-# Existing distro CLI with missing daemon, legacy Compose and no Buildx.
+# Existing distro CLI with missing daemon and legacy Compose.
 touch distro
-rm engine modern buildx repo
+rm engine modern repo
 ensure_dependencies --deps-only
 [[ ! -e repo ]]
-grep -qx 'install -y --no-remove docker.io docker-compose docker-buildx' apt.log
+grep -qx 'install -y --no-remove docker.io docker-compose' apt.log
 ID=ubuntu
 rm compose modern
 ensure_dependencies --deps-only
 grep -qx 'install -y --no-remove docker-compose-v2' apt.log
 echo 'Installer tests passed'
 
-# Stop at the build boundary and verify an upgrade never replaces secrets.
+# Exercise the full deployment without a source checkout or Docker daemon.
 getent(){ return 0; }
 install(){
   if [[ $4 == -o ]]; then shift 7; else shift 3; fi
@@ -84,14 +83,34 @@ install(){
 }
 chown(){ return 0; }
 stat(){ echo 100; }
-docker(){
+curl(){
   case "$*" in
-    'network inspect paas-net'|'compose --env-file state/compose.env config -q') return 0;;
-    'build -t viberun:local .') exit 0;;
-    *) fail "Unexpected docker command $*";;
+    *'https://raw.githubusercontent.com/marchocode/viberun/main/docker-compose.yaml -o docker-compose.yaml.new')
+      cp "$root/docker-compose.yaml" docker-compose.yaml.new
+      echo download >> downloads;;
+    *'https://example.com/health') echo '{"ok":true}';;
+    *) fail "Unexpected URL $*";;
+  esac
+}
+docker(){
+  if [[ $* == 'network inspect paas-net' ]]; then return 0; fi
+  [[ $* == 'compose -f docker-compose.yaml --env-file state/compose.env '* ]] || fail "Unexpected docker command $*"
+  shift 5
+  case "$*" in
+    'config -q') [[ -s state/seccomp.json ]];;
+    pull) touch pulled;;
+    'run --no-deps --rm platform bwrap '*) [[ -e pulled ]] && touch sandboxed;;
+    'up -d --no-build --wait --wait-timeout 90') [[ -e sandboxed ]] && touch started;;
+    *) fail "Unexpected compose command $*";;
   esac
 }
 (deploy_platform) <<< 'example.com' > first.log
+[[ -e started && ! -e Dockerfile && ! -e seccomp.json ]]
+grep -Fxq '    image: marchocode/viberun:latest' docker-compose.yaml
+if grep -q '^ *build:' docker-compose.yaml; then exit 1; fi
+if command -v node >/dev/null; then
+  node -e 'require("node:assert/strict").deepEqual(require("./state/seccomp.json"),require(process.argv[1]))' "$root/seccomp.json"
+fi
 grep -Eq "^ADMIN_PASSWORD='[0-9a-f]{16}'$" state/server.env
 password=$(sed -n "s/^ADMIN_PASSWORD='\(.*\)'$/\1/p" state/server.env)
 [[ $password != "$(generate_admin_password)" ]]
@@ -101,4 +120,6 @@ grep -Eq '^JWT_SECRET=[0-9a-f]{64}$' state/server.env
 cp state/server.env saved.env
 (deploy_platform) </dev/null
 cmp saved.env state/server.env
+[[ $(cat downloads) == download ]]
+echo 'Prebuilt image deployment passed'
 echo 'Configuration reuse passed'

@@ -25,7 +25,6 @@ docker_components(){
   has docker || echo cli
   [[ $(systemctl show docker.service -p LoadState --value 2>/dev/null) == loaded ]] || echo engine
   compose_ready || echo compose
-  docker buildx version >/dev/null 2>&1 || echo buildx
 }
 
 apt_updated=0
@@ -80,7 +79,6 @@ install_docker_components(){
     [[ $missing != *' engine '* ]] || packages+=(docker-ce containerd.io)
     [[ $missing != *' cli '* ]] || packages+=(docker-ce-cli)
     [[ $missing != *' compose '* ]] || packages+=(docker-compose-plugin)
-    [[ $missing != *' buildx '* ]] || packages+=(docker-buildx-plugin)
   else
     [[ $missing != *' engine '* ]] || packages+=(docker.io)
     if [[ $missing == *' cli '* ]]; then
@@ -95,7 +93,6 @@ install_docker_components(){
       done
       [[ " ${packages[*]} " == *' docker-compose'* ]] || fail '当前软件源缺少 Compose v2，请配置兼容的软件源后重试'
     fi
-    [[ $missing != *' buildx '* ]] || packages+=(docker-buildx)
   fi
   install_packages "${packages[@]}"
 }
@@ -131,7 +128,7 @@ ensure_dependencies(){
   fi
   socket_ready || fail '未找到本机 Docker 套接字，请检查 docker.service'
   docker info >/dev/null || fail '无法连接 Docker，请查看 journalctl -u docker'
-  echo '系统依赖、Docker Engine、Compose 和 Buildx 已就绪'
+  echo '系统依赖、Docker Engine 和 Compose 已就绪'
 }
 
 main(){
@@ -147,9 +144,6 @@ main(){
   if [[ $0 == */* ]]; then cd -- "${0%/*}"; fi
   export DOCKER_HOST=unix:///var/run/docker.sock
   unset DOCKER_CONTEXT
-  if [[ $mode == install ]]; then
-    [[ -f Dockerfile && -f docker-compose.yml && -f package-lock.json && -f seccomp.json ]] || fail '请在完整源码目录中运行'
-  fi
   ensure_dependencies "$mode"
   if [[ $mode == install ]]; then deploy_platform; fi
 }
@@ -168,9 +162,22 @@ generate_admin_password(){
   printf '%s%s' "${uuid:0:8}" "${uuid: -8}"
 }
 
+prepare_compose(){
+  local file=docker-compose.yaml
+  if [[ ! -f $file ]]; then
+    curl -fsSL --retry 3 https://raw.githubusercontent.com/marchocode/viberun/main/docker-compose.yaml -o "$file.new"
+    mv "$file.new" "$file"
+  fi
+  # Extract the literal JSON extension without requiring a YAML parser on the host.
+  sed -n '/^x-seccomp: |$/,/^[^ ]/s/^  //p' "$file" >state/seccomp.json.new
+  [[ -s state/seccomp.json.new ]] || fail 'docker-compose.yaml 缺少 x-seccomp 沙箱配置'
+  mv state/seccomp.json.new state/seccomp.json
+}
+
 deploy_platform(){
   local password master_key jwt_secret
   install -d -m 700 state state/certs
+  prepare_compose
   if [[ ! -f state/server.env ]]; then
     [[ ! -e state/data/control.sqlite ]] || fail '发现已有数据库，请先恢复原 state/server.env'
     read -rp 'DOMAIN (例如 viberun.dev) > ' domain
@@ -210,9 +217,9 @@ deploy_platform(){
   export DOCKER_GID
   printf 'DOMAIN=%s\nDOCKER_GID=%s\n' "$DOMAIN" "$DOCKER_GID" >state/compose.env
   docker network inspect paas-net >/dev/null 2>&1 || docker network create paas-net
-  compose(){ docker compose --env-file state/compose.env "$@"; }
+  compose(){ docker compose -f docker-compose.yaml --env-file state/compose.env "$@"; }
   compose config -q
-  docker build -t viberun:local .
+  compose pull
   compose run --no-deps --rm platform bwrap --unshare-user --unshare-pid --unshare-ipc --unshare-uts \
     --ro-bind /usr /usr --symlink usr/lib /lib --symlink usr/lib64 /lib64 --dev /dev --proc /proc /usr/bin/true
   compose up -d --no-build --wait --wait-timeout 90

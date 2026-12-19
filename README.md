@@ -8,19 +8,19 @@ VibeRun 是一个自托管的 AI 应用部署平台。管理员在浏览器里�
 
 ## 一键安装
 
-在 Debian 或 Ubuntu 服务器上，将 `@` 和 `*` 两条 A 记录指向服务器公网 IPv4，放行 TCP 80 和 443。在 **Bash** 终端执行以下命令（需已安装 `curl`）。
+在 Linux amd64 的 Debian 或 Ubuntu 服务器上，将 `@` 和 `*` 两条 A 记录指向服务器公网 IPv4，放行 TCP 80 和 443。在 **Bash** 终端执行以下命令（需已安装 `curl`）。
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/marchocode/viberun/main/get.sh)
 ```
 
-[引导脚本](get.sh) 会按需安装 Git，将 `main` 分支下载到 `/opt/viberun`，再运行 [install.sh](install.sh)。可使用 root 或具备 sudo 权限的账号。只需按提示输入域名，保存终端显示的 16 位管理员密码。安装完成后访问 `https://你的域名`。
+[引导脚本](get.sh) 会把 [install.sh](install.sh) 下载到 `/opt/viberun`。安装器只需再下载 [docker-compose.yaml](docker-compose.yaml)，随后从 Docker Hub 拉取预构建镜像 `marchocode/viberun:latest` 和 Traefik。无需 Git、项目源码或 Buildx。可使用 root 或具备 sudo 权限的账号。只需按提示输入域名，保存终端显示的 16 位管理员密码。安装完成后访问 `https://你的域名`。
 
 此命令会以管理员权限运行仓库代码，执行前请确认来源可信。若 `/opt/viberun` 已存在，脚本会停止。已有安装请参阅[日常运维](#日常运维)。
 
 ## 安装说明
 
-准备一台运行 systemd、支持非特权用户命名空间的 Linux 服务器。推荐 Debian 13。安装脚本支持在 Debian 和 Ubuntu 上自动补齐宿主机依赖。构建需要访问系统软件源、Docker Hub 和 npm。
+准备一台运行 systemd、支持非特权用户命名空间的 Linux 服务器。推荐 Debian 13。安装脚本支持在 Debian 和 Ubuntu 上自动补齐宿主机依赖。在线安装需要访问系统软件源、GitHub Raw 和 Docker Hub。提前准备好下方两个文件后即可跳过 GitHub 下载。
 
 ### 1. 配置域名和端口
 
@@ -35,13 +35,15 @@ bash <(curl -fsSL https://raw.githubusercontent.com/marchocode/viberun/main/get.
 
 ### 2. 运行安装脚本
 
-将完整源码放在服务器的长期保留目录（例如 `/opt/viberun`），进入源码根目录执行
+将 `install.sh` 和 `docker-compose.yaml` 放在同一个长期保留目录（例如 `/opt/viberun`），进入该目录执行
 
 ```bash
 sudo bash install.sh
 ```
 
-默认命令先检查依赖，缺少时通过 APT 安装，再继续部署。脚本会检查系统工具（含 `flock`、`getent`、`curl` 和 OpenSSL）、CA 证书、Docker CLI、Engine、支持 `--wait-timeout` 的 Compose 插件和 Buildx。Node.js、npm 与 bubblewrap 由镜像提供。主机需要已运行 systemd，且能使用 Bash 和 APT。
+若目录中已有 `docker-compose.yaml`，安装器会保留该文件。缺失时会自动从 GitHub 下载。旧版安装升级时，请保留原有 `state/`，将新版文件放到同一目录。安装器显式指定 `docker-compose.yaml`，不会使用旧的 `docker-compose.yml`。
+
+默认命令先检查依赖，缺少时通过 APT 安装，再继续部署。脚本会检查系统工具（含 `flock`、`getent`、`curl` 和 OpenSSL）、CA 证书、Docker CLI、Engine、支持 `--wait-timeout` 的 Compose 插件。Node.js、npm 与 bubblewrap 由镜像提供。主机需要已运行 systemd，且能使用 Bash 和 APT。
 
 已有发行版 Docker 的机器优先使用对应的软件包。全新安装使用 Docker CE，必要时添加 Docker 官方 APT 仓库。如果安装需要卸载已有软件包，脚本会停止，请先检查 APT 报告的冲突。
 
@@ -50,11 +52,11 @@ sudo bash install.sh
 | 命令 | 行为 |
 | --- | --- |
 | `sudo bash install.sh --check` | 只读检查，缺少依赖或 Docker 不可用时返回非零退出码 |
-| `sudo bash install.sh --deps-only` | 补齐依赖，启用并启动 Docker，验证本机连接。跳过域名配置、镜像构建和平台部署 |
+| `sudo bash install.sh --deps-only` | 补齐依赖，启用并启动 Docker，验证本机连接。跳过域名配置、镜像拉取和平台部署 |
 
 首次安装按提示输入裸域名（不含协议或路径）。安装器从随机 UUID v4 中取 16 个十六进制字符作为管理员密码，只在交互终端显示一次。重复安装会保留原密码。若输出已重定向或忘记密码，可在安装目录执行 `sudo grep "^ADMIN_PASSWORD=" state/server.env` 查看，请勿分享输出。
 
-脚本生成独立的 `MASTER_KEY` 和 `JWT_SECRET`，创建 `paas-net` 网络，构建镜像，验证 Agent 沙箱并启动服务。
+脚本生成独立的 `MASTER_KEY` 和 `JWT_SECRET`，创建 `paas-net` 网络，拉取镜像，验证 Agent 沙箱并启动服务。工作区应用仍由控制面通过 Docker API 在本机构建。
 
 安装完成后打开 `https://example.com`，使用自动生成的密码登录。也可从另一台机器检查控制面，预期返回 `{"ok":true}`。
 
@@ -90,10 +92,10 @@ Traefik v3 使用 Let's Encrypt HTTP-01 为每个主机名分别申请证书，�
 
 ```bash
 # 查看服务状态与最近日志
-sudo docker compose --env-file state/compose.env ps
-sudo docker compose --env-file state/compose.env logs --tail 100 -f platform traefik
+sudo docker compose -f docker-compose.yaml --env-file state/compose.env ps
+sudo docker compose -f docker-compose.yaml --env-file state/compose.env logs --tail 100 -f platform traefik
 
-# 备份并更新源码后，重新构建和启动
+# 备份后，重新拉取 latest 并启动
 sudo bash install.sh
 ```
 
@@ -112,9 +114,9 @@ sudo bash install.sh
 
 **请将数据库与原始 `state/server.env` 一起备份。** 丢失或替换 `MASTER_KEY` 会导致已有模型密钥和对话无法解密。
 
-1. 选择维护窗口，等待构建结束，使用 `sudo docker compose --env-file state/compose.env stop` 停止控制面和网关。此时公网访问会中断。
-2. 以 root 身份备份整个 `state/`，保留属主和权限。加密并离线保存备份。使用 `sudo docker compose --env-file state/compose.env start` 恢复服务。
-3. 在新主机恢复时，先还原源码和完整的 `state/`，更新 DNS，再执行安装脚本。业务镜像、容器和卷位于宿主机 Docker 中，需要另行备份或重新部署。
+1. 选择维护窗口，等待构建结束，使用 `sudo docker compose -f docker-compose.yaml --env-file state/compose.env stop` 停止控制面和网关。此时公网访问会中断。
+2. 以 root 身份备份整个 `state/`，保留属主和权限。加密并离线保存备份。使用 `sudo docker compose -f docker-compose.yaml --env-file state/compose.env start` 恢复服务。
+3. 在新主机恢复时，先还原 `install.sh`、`docker-compose.yaml` 和完整的 `state/`，更新 DNS，再执行安装脚本。业务镜像、容器和卷位于宿主机 Docker 中，需要另行备份或重新部署。
 
 ## 故障排查
 
@@ -134,12 +136,12 @@ sudo bash install.sh
 | [控制面](server/src/app.ts) | Fastify 托管静态页面与 API，使用 Drizzle 和 SQLite 持久化数据 |
 | [Agent 进程池](server/src/services/pi-manager.ts) | 按工作区启动 pi CLI，通过 stdio JSONL 通信，空闲 15 分钟回收 |
 | [部署服务](server/src/services/docker.ts) | 通过 Dockerode 构建镜像、管理容器、注入路由标签并检查健康状态 |
-| [网关](docker-compose.yml) | Traefik v3 监听 80/443，将请求转发到 `paas-net` 内的控制面或应用 |
+| [网关](docker-compose.yaml) | Traefik v3 监听 80/443，将请求转发到 `paas-net` 内的控制面或应用 |
 
 - 模型密钥和数据库中的聊天历史采用 AES-256-GCM 加密。管理员密码、pi 会话、源码与证书文件仍需单独保护。不要将密钥写入提示词、命令或构建日志。
 - pi 在 bubblewrap 沙箱中运行，可访问当前工作区、会话、选定的模型密钥和临时部署凭据。它与控制面共享网络，不能直接访问 Docker 套接字或控制面的密钥文件。
 - 控制面以 UID 1000 运行，根文件系统只读，移除全部 Linux capabilities。控制面与网关均可访问高权限 Docker API。套接字的只读挂载无法阻止 API 写操作。
-- 为启动嵌套沙箱，控制面放宽了 Docker 默认的 AppArmor 和 systempaths 限制。[seccomp 配置](seccomp.json) 基于 Moby v26.1.5 的 `profiles/seccomp/default.json`，增加了对 `clone`、`unshare`、`mount`、`umount2`、`pivot_root` 和 `sethostname` 的许可。见 [Moby 许可证](LICENSE.moby)。
+- 为启动嵌套沙箱，控制面放宽了 Docker 默认的 AppArmor 和 systempaths 限制。安装器从 `docker-compose.yaml` 的 `x-seccomp` 字段生成 `state/seccomp.json`，无需单独下载沙箱规则。[原始规则](seccomp.json) 基于 Moby v26.1.5 的 `profiles/seccomp/default.json`，增加了对 `clone`、`unshare`、`mount`、`umount2`、`pivot_root` 和 `sethostname` 的许可。见 [Moby 许可证](LICENSE.moby)。
 
 ## 用 Git 标签发布 Docker 镜像
 
@@ -155,13 +157,13 @@ sudo bash install.sh
 例如，在需要发布的提交上创建并推送标签。
 
 ```bash
-git tag v1.0.0
-git push origin v1.0.0
+git tag v1.0.1
+git push origin v1.0.1
 ```
 
-工作流会运行安装脚本测试，用根目录的 Dockerfile 构建 Linux amd64 控制面镜像，随后推送到 Docker Hub。发布成功后可执行 `docker pull marchocode/viberun:v1.0.0`。
+工作流会运行安装脚本测试，用根目录的 Dockerfile 构建 Linux amd64 控制面镜像，将同一次构建的镜像先推送为 `marchocode/viberun:v1.0.1`，再推送为 `marchocode/viberun:latest`。发布成功后可执行 `docker pull marchocode/viberun:latest`。
 
-符合 Docker 标签格式的 Git 标签会原样保留。包含斜杠等特殊字符或过长的标签会转换为带哈希后缀的名称，具体值见工作流摘要。版本发布不会额外更新 `latest`。现有安装脚本仍使用本机源码构建，发布镜像不会自动更新运行中的实例。
+符合 Docker 标签格式的 Git 标签会原样保留。包含斜杠等特殊字符或过长的标签会转换为带哈希后缀的名称，具体值见工作流摘要。每次标签发布都会更新 `latest`，包括预发布标签。已运行的实例不会自动升级。默认配置下，重新执行 `sudo bash install.sh` 即可拉取并部署最新镜像。已有安装若固定了版本，请先将 `docker-compose.yaml` 中的 `services.platform.image` 改为 `marchocode/viberun:latest`。
 
 ## 本地开发
 

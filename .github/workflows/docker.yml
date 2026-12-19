@@ -45,7 +45,12 @@ jobs:
           : "${DOCKERHUB_TOKEN:?Set the DOCKERHUB_TOKEN repository secret}"
           printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
 
-      - name: Push image
+      - name: Push release image and latest
         run: |
           docker push "$IMAGE_REF"
           echo "Published \`$IMAGE_REF\`" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$IMAGE_REF" != "$IMAGE:latest" ]]; then
+            docker tag "$IMAGE_REF" "$IMAGE:latest"
+            docker push "$IMAGE:latest"
+            echo "Published \`$IMAGE:latest\`" >> "$GITHUB_STEP_SUMMARY"
+          fi

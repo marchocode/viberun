@@ -10,17 +10,19 @@ bootstrap() {
   fi
 
   if [[ -e $target || -L $target ]]; then
-    echo "$target 已存在。请在已有源码目录中运行 sudo bash install.sh，或先检查该目录。" >&2
+    echo "$target 已存在。请在已有安装目录中运行 sudo bash install.sh，或先检查该目录。" >&2
     return 1
   fi
 
-  if ! command -v git >/dev/null; then
-    command -v apt-get >/dev/null || { echo '请先安装 Git' >&2; return 1; }
-    "${elevate[@]}" apt-get update
-    "${elevate[@]}" apt-get install -y --no-remove git ca-certificates
-  fi
-
-  "${elevate[@]}" git clone --depth 1 --branch main https://github.com/marchocode/viberun.git "$target"
+  local script
+  script=$(mktemp)
+  trap 'rm -f -- "$script"' EXIT
+  curl -fsSL --retry 3 https://raw.githubusercontent.com/marchocode/viberun/main/install.sh -o "$script"
+  "${elevate[@]}" mkdir -p /opt
+  "${elevate[@]}" mkdir "$target"
+  "${elevate[@]}" install -m 0755 "$script" "$target/install.sh"
+  rm -f -- "$script"
+  trap - EXIT
   exec "${elevate[@]}" bash "$target/install.sh"
 }
 
