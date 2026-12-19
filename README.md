@@ -4,9 +4,21 @@ VibeRun 是一个自托管的 AI 应用部署平台。管理员在浏览器里�
 
 适合单管理员管理可信项目。控制面和网关能访问宿主机 Docker API，业务容器共享网络。部署前请阅读[安全边界](#架构与安全边界)。
 
-[快速安装](#快速安装) · [部署第一个应用](#部署第一个应用) · [日常运维](#日常运维) · [故障排查](#故障排查) · [本地开发](#本地开发) · [API 与 SSE](docs/api.md)
+[一键安装](#一键安装) · [部署第一个应用](#部署第一个应用) · [日常运维](#日常运维) · [故障排查](#故障排查) · [本地开发](#本地开发) · [API 与 SSE](docs/api.md)
 
-## 快速安装
+## 一键安装
+
+在 Debian 或 Ubuntu 服务器上，将 `@` 和 `*` 两条 A 记录指向服务器公网 IPv4，放行 TCP 80 和 443。在 **Bash** 终端执行以下命令（需已安装 `curl`）。
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/marchocode/viberun/main/get.sh)
+```
+
+[引导脚本](get.sh) 会按需安装 Git，将 `main` 分支下载到 `/opt/viberun`，再运行 [install.sh](install.sh)。可使用 root 或具备 sudo 权限的账号。按提示输入域名和管理员密码，安装完成后访问 `https://你的域名`。
+
+此命令会以管理员权限运行仓库代码，执行前请确认来源可信。若 `/opt/viberun` 已存在，脚本会停止。已有安装请参阅[日常运维](#日常运维)。
+
+## 安装说明
 
 准备一台运行 systemd、支持非特权用户命名空间的 Linux 服务器。推荐 Debian 13。安装脚本支持在 Debian 和 Ubuntu 上自动补齐宿主机依赖。构建需要访问系统软件源、Docker Hub 和 npm。
 
