@@ -11,10 +11,10 @@ VibeRun 是一个自托管的 AI 应用部署平台。管理员在浏览器里�
 在 Linux amd64 的 Debian 或 Ubuntu 服务器上，将 `@` 和 `*` 两条 A 记录指向服务器公网 IPv4，放行 TCP 80 和 443。在 **Bash** 终端执行以下命令（需已安装 `curl`）。
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/marchocode/viberun/main/get.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/marchocode/viberun/main/install.sh)
 ```
 
-[引导脚本](get.sh) 会把 [install.sh](install.sh) 下载到 `/opt/viberun`。安装器只需再下载 [docker-compose.yaml](docker-compose.yaml)，随后从 Docker Hub 拉取预构建镜像 `marchocode/viberun:latest` 和 Traefik。无需 Git、项目源码或 Buildx。可使用 root 或具备 sudo 权限的账号。只需按提示输入域名，保存终端显示的 16 位管理员密码。安装完成后访问 `https://你的域名`。
+单个 [install.sh](install.sh) 即可完成全部部署：创建 `/opt/viberun` 并保存脚本，检查并安装系统依赖、Docker Engine 与 Compose，下载 [docker-compose.yaml](docker-compose.yaml)，提示填写域名、预生成 16 位管理员密码，随后从 Docker Hub 拉取预构建镜像 `marchocode/viberun:latest` 和 Traefik 启动服务。无需安装 Git、拉取源码或安装 Buildx。可使用 root 或具备 sudo 权限的账号。安装完成后访问 `https://你的域名`。
 
 此命令会以管理员权限运行仓库代码，执行前请确认来源可信。若 `/opt/viberun` 已存在，脚本会停止。已有安装请参阅[日常运维](#日常运维)。
 

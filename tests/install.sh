@@ -123,3 +123,52 @@ cmp saved.env state/server.env
 [[ $(cat downloads) == download ]]
 echo 'Prebuilt image deployment passed'
 echo 'Configuration reuse passed'
+
+# Exercise single-script remote bootstrap without root or network.
+[[ ! -e "$root/get.sh" ]]
+mkdir -p "$tmp/bin"
+cat >"$tmp/bin/sudo" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$SUDO_LOG"
+exec "$@"
+EOF
+cat >"$tmp/bin/curl" <<'EOF'
+#!/usr/bin/env bash
+out=${*: -1}
+cat >"$out" <<'INNER'
+#!/usr/bin/env bash
+cd -- "${BASH_SOURCE[0]%/*}"
+printf '%s|%s\n' "$(pwd -P)" "$*" > "$BOOT_LOG"
+INNER
+EOF
+chmod +x "$tmp/bin/sudo" "$tmp/bin/curl"
+
+target="$(cd "$tmp" && pwd -P)/opt/viberun"
+BOOT_LOG="$tmp/boot.log" SUDO_LOG="$tmp/sudo.log" VIBERUN_DIR="$target" PATH="$tmp/bin:$PATH" \
+  bash <(cat "$root/install.sh")
+[[ -x "$target/install.sh" ]]
+[[ $(cat "$tmp/boot.log") == "$target|" ]]
+if (( EUID != 0 )); then
+  grep -Fxq "bash $target/install.sh" "$tmp/sudo.log"
+fi
+if BOOT_LOG="$tmp/boot.log" SUDO_LOG="$tmp/sudo.log" VIBERUN_DIR="$target" PATH="$tmp/bin:$PATH" \
+  bash <(cat "$root/install.sh") 2>"$tmp/err.log"; then
+  exit 1
+fi
+grep -Fq "$target 已存在" "$tmp/err.log"
+
+check_target="$(cd "$tmp" && pwd -P)/opt/unused"
+BOOT_LOG="$tmp/check.log" SUDO_LOG="$tmp/sudo.log" VIBERUN_DIR="$check_target" PATH="$tmp/bin:$PATH" \
+  bash <(cat "$root/install.sh") --check
+[[ ! -e "$check_target" ]]
+check_log=$(cat "$tmp/check.log")
+[[ $check_log == *"|--check" ]]
+check_dir=${check_log%'|--check'}
+[[ ! -e $check_dir ]]
+
+pipe_target="$(cd "$tmp" && pwd -P)/opt/piped"
+BOOT_LOG="$tmp/pipe.log" SUDO_LOG="$tmp/sudo.log" VIBERUN_DIR="$pipe_target" PATH="$tmp/bin:$PATH" \
+  bash < "$root/install.sh"
+[[ -x "$pipe_target/install.sh" ]]
+[[ $(cat "$tmp/pipe.log") == "$pipe_target|" ]]
+echo 'Single-script bootstrap passed'

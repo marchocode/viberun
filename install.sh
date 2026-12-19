@@ -2,6 +2,9 @@
 set -euo pipefail
 umask 077
 
+SCRIPT_SOURCE=${BASH_SOURCE[0]:-}
+RAW_BASE=${VIBERUN_RAW_BASE:-https://raw.githubusercontent.com/marchocode/viberun/main}
+
 fail(){ echo "$*" >&2; exit 1; }
 has(){ command -v "$1" >/dev/null 2>&1; }
 
@@ -131,17 +134,72 @@ ensure_dependencies(){
   echo '系统依赖、Docker Engine 和 Compose 已就绪'
 }
 
+as_root(){
+  if (( EUID == 0 )); then "$@"; else sudo "$@"; fi
+}
+
+bootstrap(){
+  local mode=$1 target=${VIBERUN_DIR:-/opt/viberun} script tmpdir parent status=0
+  local -a run=()
+  [[ $target == /* && $target != / ]] || fail '安装目录必须为绝对路径'
+  if (( EUID != 0 )); then
+    has sudo || fail '请使用 root 登录或安装 sudo'
+    run+=(sudo)
+  fi
+  [[ -z ${VIBERUN_RAW_BASE:-} ]] || run+=(env "VIBERUN_RAW_BASE=$VIBERUN_RAW_BASE")
+  run+=(bash)
+  has curl || fail '缺少 curl，请先安装 curl'
+  if [[ $mode != install ]]; then
+    tmpdir=$(mktemp -d)
+    trap 'rm -rf -- "$tmpdir"' EXIT
+    curl -fsSL --retry 3 "$RAW_BASE/install.sh" -o "$tmpdir/install.sh"
+    "${run[@]}" "$tmpdir/install.sh" "$mode" || status=$?
+    rm -rf -- "$tmpdir"
+    trap - EXIT
+    return "$status"
+  fi
+  if [[ -e $target || -L $target ]]; then
+    fail "$target 已存在。请在已有安装目录中运行 sudo bash install.sh，或先检查该目录。"
+  fi
+  script=$(mktemp)
+  trap 'rm -f -- "$script"' EXIT
+  curl -fsSL --retry 3 "$RAW_BASE/install.sh" -o "$script"
+  parent=${target%/*}
+  [[ -d ${parent:-/} ]] || as_root install -d -m 0755 "${parent:-/}"
+  as_root mkdir -- "$target"
+  as_root chmod 0755 "$target"
+  as_root install -m 0755 "$script" "$target/install.sh"
+  rm -f -- "$script"
+  trap - EXIT
+  if [[ -z $SCRIPT_SOURCE && ! -t 0 ]] && { true </dev/tty; } 2>/dev/null; then
+    exec "${run[@]}" "$target/install.sh" </dev/tty
+  fi
+  exec "${run[@]}" "$target/install.sh"
+}
+
 main(){
-  local mode=${1:-install}
+  local mode=${1:-install} dir
   case "$mode" in
     --check|--deps-only|install) ;;
     *) fail '用法 sudo bash install.sh [--check|--deps-only]' ;;
   esac
   (( $# <= 1 )) || fail '只接受一个安装选项'
-  [[ $EUID == 0 ]] || fail '请使用 sudo bash install.sh'
+  if [[ ! -f $SCRIPT_SOURCE ]]; then
+    bootstrap "$mode"
+    return
+  fi
+  if (( EUID != 0 )); then
+    local -a run=(sudo)
+    has sudo || fail '请使用 root 登录或安装 sudo'
+    [[ -z ${VIBERUN_RAW_BASE:-} ]] || run+=(env "VIBERUN_RAW_BASE=$VIBERUN_RAW_BASE")
+    exec "${run[@]}" bash "$SCRIPT_SOURCE" "$@"
+  fi
   [[ -r /etc/os-release ]] || fail '无法识别 Linux 发行版'
   . /etc/os-release
-  if [[ $0 == */* ]]; then cd -- "${0%/*}"; fi
+  if [[ $SCRIPT_SOURCE == */* ]]; then
+    dir=${SCRIPT_SOURCE%/*}
+    cd -- "${dir:-/}"
+  fi
   export DOCKER_HOST=unix:///var/run/docker.sock
   unset DOCKER_CONTEXT
   ensure_dependencies "$mode"
@@ -165,7 +223,7 @@ generate_admin_password(){
 prepare_compose(){
   local file=docker-compose.yaml
   if [[ ! -f $file ]]; then
-    curl -fsSL --retry 3 https://raw.githubusercontent.com/marchocode/viberun/main/docker-compose.yaml -o "$file.new"
+    curl -fsSL --retry 3 "$RAW_BASE/docker-compose.yaml" -o "$file.new"
     mv "$file.new" "$file"
   fi
   # Extract the literal JSON extension without requiring a YAML parser on the host.
@@ -175,7 +233,7 @@ prepare_compose(){
 }
 
 deploy_platform(){
-  local password master_key jwt_secret
+  local domain label host password master_key jwt_secret
   install -d -m 700 state state/certs
   prepare_compose
   if [[ ! -f state/server.env ]]; then
@@ -227,7 +285,7 @@ deploy_platform(){
   for _ in {1..30}; do
     if curl -fsS --max-time 5 --resolve "$DOMAIN:443:127.0.0.1" "https://$DOMAIN/health" 2>/dev/null | grep -q '"ok":true'; then
       echo "VibeRun 已上线 https://$DOMAIN"
-      exit 0
+      return 0
     fi
     sleep 4
   done
@@ -235,4 +293,4 @@ deploy_platform(){
   fail '控制面已启动，HTTPS 尚未验证。请检查 DNS 和公网 TCP 80/443 后重试。'
 }
 
-if [[ ${BASH_SOURCE[0]:-$0} == "$0" ]]; then main "$@"; fi
+if [[ ${SCRIPT_SOURCE:-$0} == "$0" ]]; then main "$@"; fi
