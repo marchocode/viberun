@@ -1,0 +1,51 @@
+name: Publish VibeRun to Docker Hub
+
+on:
+  push:
+    tags: ['**']
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    if: github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: docker.io/marchocode/viberun
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Resolve image tag
+        shell: bash
+        run: |
+          tag="$GITHUB_REF_NAME"
+          # Keep compatible Git tags verbatim. Add a hash when normalizing other refs.
+          if [[ ! $tag =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]; then
+            digest=$(printf '%s' "$tag" | sha256sum)
+            slug=$(printf '%s' "$tag" | LC_ALL=C tr -c 'a-zA-Z0-9_.-' '-')
+            tag="git-${slug:0:110}-${digest:0:12}"
+          fi
+          echo "IMAGE_REF=$IMAGE:$tag" >> "$GITHUB_ENV"
+
+      - name: Test installer and build control plane
+        run: |
+          bash tests/install.sh
+          docker build --tag "$IMAGE_REF" --label "org.opencontainers.image.revision=$GITHUB_SHA" .
+
+      - name: Log in to Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          : "${DOCKERHUB_USERNAME:?Set the DOCKERHUB_USERNAME repository secret}"
+          : "${DOCKERHUB_TOKEN:?Set the DOCKERHUB_TOKEN repository secret}"
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Push image
+        run: |
+          docker push "$IMAGE_REF"
+          echo "Published \`$IMAGE_REF\`" >> "$GITHUB_STEP_SUMMARY"

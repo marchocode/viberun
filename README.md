@@ -14,7 +14,7 @@ VibeRun 是一个自托管的 AI 应用部署平台。管理员在浏览器里�
 bash <(curl -fsSL https://raw.githubusercontent.com/marchocode/viberun/main/get.sh)
 ```
 
-[引导脚本](get.sh) 会按需安装 Git，将 `main` 分支下载到 `/opt/viberun`，再运行 [install.sh](install.sh)。可使用 root 或具备 sudo 权限的账号。按提示输入域名和管理员密码，安装完成后访问 `https://你的域名`。
+[引导脚本](get.sh) 会按需安装 Git，将 `main` 分支下载到 `/opt/viberun`，再运行 [install.sh](install.sh)。可使用 root 或具备 sudo 权限的账号。只需按提示输入域名，保存终端显示的 16 位管理员密码。安装完成后访问 `https://你的域名`。
 
 此命令会以管理员权限运行仓库代码，执行前请确认来源可信。若 `/opt/viberun` 已存在，脚本会停止。已有安装请参阅[日常运维](#日常运维)。
 
@@ -52,9 +52,11 @@ sudo bash install.sh
 | `sudo bash install.sh --check` | 只读检查，缺少依赖或 Docker 不可用时返回非零退出码 |
 | `sudo bash install.sh --deps-only` | 补齐依赖，启用并启动 Docker，验证本机连接。跳过域名配置、镜像构建和平台部署 |
 
-首次安装按提示输入裸域名（不含协议或路径）和管理员密码（12 至 512 个字符，不含单引号）。脚本生成独立的 `MASTER_KEY` 和 `JWT_SECRET`，创建 `paas-net` 网络，构建镜像，验证 Agent 沙箱并启动服务。
+首次安装按提示输入裸域名（不含协议或路径）。安装器从随机 UUID v4 中取 16 个十六进制字符作为管理员密码，只在交互终端显示一次。重复安装会保留原密码。若输出已重定向或忘记密码，可在安装目录执行 `sudo grep "^ADMIN_PASSWORD=" state/server.env` 查看，请勿分享输出。
 
-安装完成后打开 `https://example.com`，使用刚才设置的密码登录。也可从另一台机器检查控制面，预期返回 `{"ok":true}`。
+脚本生成独立的 `MASTER_KEY` 和 `JWT_SECRET`，创建 `paas-net` 网络，构建镜像，验证 Agent 沙箱并启动服务。
+
+安装完成后打开 `https://example.com`，使用自动生成的密码登录。也可从另一台机器检查控制面，预期返回 `{"ok":true}`。
 
 ```bash
 curl -fsS https://example.com/health
@@ -138,6 +140,28 @@ sudo bash install.sh
 - pi 在 bubblewrap 沙箱中运行，可访问当前工作区、会话、选定的模型密钥和临时部署凭据。它与控制面共享网络，不能直接访问 Docker 套接字或控制面的密钥文件。
 - 控制面以 UID 1000 运行，根文件系统只读，移除全部 Linux capabilities。控制面与网关均可访问高权限 Docker API。套接字的只读挂载无法阻止 API 写操作。
 - 为启动嵌套沙箱，控制面放宽了 Docker 默认的 AppArmor 和 systempaths 限制。[seccomp 配置](seccomp.json) 基于 Moby v26.1.5 的 `profiles/seccomp/default.json`，增加了对 `clone`、`unshare`、`mount`、`umount2`、`pivot_root` 和 `sethostname` 的许可。见 [Moby 许可证](LICENSE.moby)。
+
+## 用 Git 标签发布 Docker 镜像
+
+[GitHub Actions 工作流](.github/workflows/docker.yml) 在推送 Git 标签时运行。普通分支推送和删除标签不会触发镜像发布。
+
+首次发布前，在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加两个 Repository secrets。
+
+| 名称 | 内容 |
+| --- | --- |
+| `DOCKERHUB_USERNAME` | 对 `marchocode/viberun` 有推送权限的 Docker Hub 用户名 |
+| `DOCKERHUB_TOKEN` | 该账号具备仓库读写权限的 Docker Hub 访问令牌 |
+
+例如，在需要发布的提交上创建并推送标签。
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+工作流会运行安装脚本测试，用根目录的 Dockerfile 构建 Linux amd64 控制面镜像，随后推送到 Docker Hub。发布成功后可执行 `docker pull marchocode/viberun:v1.0.0`。
+
+符合 Docker 标签格式的 Git 标签会原样保留。包含斜杠等特殊字符或过长的标签会转换为带哈希后缀的名称，具体值见工作流摘要。版本发布不会额外更新 `latest`。现有安装脚本仍使用本机源码构建，发布镜像不会自动更新运行中的实例。
 
 ## 本地开发
 

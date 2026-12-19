@@ -154,7 +154,22 @@ main(){
   if [[ $mode == install ]]; then deploy_platform; fi
 }
 
+generate_admin_password(){
+  local uuid
+  if [[ -r /proc/sys/kernel/random/uuid ]]; then
+    IFS= read -r uuid < /proc/sys/kernel/random/uuid
+  else
+    uuid=$(uuidgen)
+  fi
+  uuid=${uuid,,}
+  [[ $uuid =~ ^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]] ||
+    fail '无法生成随机 UUID'
+  # Skip the version and variant bits.
+  printf '%s%s' "${uuid:0:8}" "${uuid: -8}"
+}
+
 deploy_platform(){
+  local password master_key jwt_secret
   install -d -m 700 state state/certs
   if [[ ! -f state/server.env ]]; then
     [[ ! -e state/data/control.sqlite ]] || fail '发现已有数据库，请先恢复原 state/server.env'
@@ -169,12 +184,7 @@ deploy_platform(){
     getent ahostsv4 "$host" >/dev/null || fail "请检查 @ 和 * 的 A 记录，无法解析 $host"
   done
   if [[ ! -f state/server.env ]]; then
-    IFS= read -rs -p 'ADMIN_PASSWORD (12 至 512 个字符，不含单引号) > ' password
-    echo
-    [[ ${#password} -ge 12 && ${#password} -le 512 && $password != *"'"* ]] || fail '密码格式不符合要求'
-    IFS= read -rs -p '请再次输入密码 > ' confirm
-    echo
-    [[ $password == "$confirm" ]] || fail '两次输入不一致'
+    password=$(generate_admin_password)
     master_key=$(openssl rand -hex 32)
     jwt_secret=$(openssl rand -hex 32)
     {
@@ -183,8 +193,14 @@ deploy_platform(){
       echo "MASTER_KEY=$master_key"
       echo "JWT_SECRET=$jwt_secret"
     } >state/server.env.new
-    unset password confirm master_key jwt_secret
+    unset master_key jwt_secret
     mv state/server.env.new state/server.env
+    if [[ -t 1 ]]; then
+      printf '首次安装的管理员密码（仅显示一次，请妥善保存） %s\n' "$password"
+    else
+      echo '管理员密码已生成，请在安装目录的 state/server.env 中查看 ADMIN_PASSWORD'
+    fi
+    unset password
   fi
   chmod 600 state/server.env
   chown 1000:1000 state/server.env

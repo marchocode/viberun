@@ -91,7 +91,11 @@ docker(){
     *) fail "Unexpected docker command $*";;
   esac
 }
-(deploy_platform) <<< $'example.com\ninstaller-test-only\ninstaller-test-only'
+(deploy_platform) <<< 'example.com' > first.log
+grep -Eq "^ADMIN_PASSWORD='[0-9a-f]{16}'$" state/server.env
+password=$(sed -n "s/^ADMIN_PASSWORD='\(.*\)'$/\1/p" state/server.env)
+[[ $password != "$(generate_admin_password)" ]]
+if grep -Fq "$password" first.log; then exit 1; fi
 grep -Eq '^MASTER_KEY=[0-9a-f]{64}$' state/server.env
 grep -Eq '^JWT_SECRET=[0-9a-f]{64}$' state/server.env
 cp state/server.env saved.env
