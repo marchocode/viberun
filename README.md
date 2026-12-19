@@ -8,7 +8,7 @@ VibeRun 是一个自托管的 AI 应用部署平台。管理员在浏览器里�
 
 ## 快速安装
 
-准备一台运行 systemd、支持非特权用户命名空间的 Linux 服务器。推荐 Debian 13。安装脚本可在 Debian 或 Ubuntu 上安装 Docker Engine 和 Compose 插件。构建需要访问系统软件源、Docker Hub 和 npm。
+准备一台运行 systemd、支持非特权用户命名空间的 Linux 服务器。推荐 Debian 13。安装脚本支持在 Debian 和 Ubuntu 上自动补齐宿主机依赖。构建需要访问系统软件源、Docker Hub 和 npm。
 
 ### 1. 配置域名和端口
 
@@ -28,6 +28,17 @@ VibeRun 是一个自托管的 AI 应用部署平台。管理员在浏览器里�
 ```bash
 sudo bash install.sh
 ```
+
+默认命令先检查依赖，缺少时通过 APT 安装，再继续部署。脚本会检查系统工具（含 `flock`、`getent`、`curl` 和 OpenSSL）、CA 证书、Docker CLI、Engine、支持 `--wait-timeout` 的 Compose 插件和 Buildx。Node.js、npm 与 bubblewrap 由镜像提供。主机需要已运行 systemd，且能使用 Bash 和 APT。
+
+已有发行版 Docker 的机器优先使用对应的软件包。全新安装使用 Docker CE，必要时添加 Docker 官方 APT 仓库。如果安装需要卸载已有软件包，脚本会停止，请先检查 APT 报告的冲突。
+
+需要单独检查或安装依赖时，可使用以下选项。正常安装无需额外执行。
+
+| 命令 | 行为 |
+| --- | --- |
+| `sudo bash install.sh --check` | 只读检查，缺少依赖或 Docker 不可用时返回非零退出码 |
+| `sudo bash install.sh --deps-only` | 补齐依赖，启用并启动 Docker，验证本机连接。跳过域名配置、镜像构建和平台部署 |
 
 首次安装按提示输入裸域名（不含协议或路径）和管理员密码（12 至 512 个字符，不含单引号）。脚本生成独立的 `MASTER_KEY` 和 `JWT_SECRET`，创建 `paas-net` 网络，构建镜像，验证 Agent 沙箱并启动服务。
 
@@ -142,6 +153,8 @@ PORT=8080
 ```
 
 ### 集成测试
+
+使用 Bash 4 或更高版本执行 `bash tests/install.sh` 可在临时目录模拟依赖安装，无需 root 权限或 Docker。
 
 在已构建并启动的开发实例上，从仓库根目录运行 HTTP 检查。
 
