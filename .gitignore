@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+data/
+*.sqlite*
+
+state/
+workspaces/
+.install.lock
+
+# npm workspaces uses the root lockfile
+/web/package-lock.json

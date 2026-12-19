@@ -1,0 +1,157 @@
+# VibeRun
+
+VibeRun 是一个自托管的 AI 应用部署平台。管理员在浏览器里描述需求，pi Agent 在独立工作区编写代码和 Dockerfile，控制面在同一台服务器上构建并启动容器。健康检查通过后，对话中会出现应用链接和日志入口。
+
+适合单管理员管理可信项目。控制面和网关能访问宿主机 Docker API，业务容器共享网络。部署前请阅读[安全边界](#架构与安全边界)。
+
+[快速安装](#快速安装) · [部署第一个应用](#部署第一个应用) · [日常运维](#日常运维) · [故障排查](#故障排查) · [本地开发](#本地开发) · [API 与 SSE](docs/api.md)
+
+## 快速安装
+
+准备一台运行 systemd、支持非特权用户命名空间的 Linux 服务器。推荐 Debian 13。安装脚本可在 Debian 或 Ubuntu 上安装 Docker Engine 和 Compose 插件。构建需要访问系统软件源、Docker Hub 和 npm。
+
+### 1. 配置域名和端口
+
+以下示例使用 `example.com`，请替换为自己的域名。
+
+| 主机记录 | 类型 | 目标 | 用途 |
+| --- | --- | --- | --- |
+| `@` | A | 服务器公网 IPv4 | 控制台 `example.com` |
+| `*` | A | 同一公网 IPv4 | 应用 `hello.example.com` 等 |
+
+在云安全组和主机防火墙放行 TCP 80、443，并确保没有其他服务占用这两个端口。若设置了 AAAA 记录，请确认 IPv6 也能到达同一网关。
+
+### 2. 运行安装脚本
+
+将完整源码放在服务器的长期保留目录（例如 `/opt/viberun`），进入源码根目录执行
+
+```bash
+sudo bash install.sh
+```
+
+首次安装按提示输入裸域名（不含协议或路径）和管理员密码（12 至 512 个字符，不含单引号）。脚本生成独立的 `MASTER_KEY` 和 `JWT_SECRET`，创建 `paas-net` 网络，构建镜像，验证 Agent 沙箱并启动服务。
+
+安装完成后打开 `https://example.com`，使用刚才设置的密码登录。也可从另一台机器检查控制面，预期返回 `{"ok":true}`。
+
+```bash
+curl -fsS https://example.com/health
+```
+
+Traefik v3 使用 Let's Encrypt HTTP-01 为每个主机名分别申请证书，无需 DNS API Token。请保持 80 端口开放以便续签。
+
+## 部署第一个应用
+
+1. 打开「模型配置」，填写名称、Provider、Model、Base URL 和 API Key，测试连通性并设为默认。测试会发送一次短请求，可能计费。
+2. 新建 Workspace。默认跟随全局模型，也可以在顶部切换到指定模型。
+3. 在对话框中发送一条需求，例如
+
+   > 创建一个显示当前 UTC 时间的网页，应用名为 hello。让服务监听 0.0.0.0:8080，确保根路径返回 200，写好 Dockerfile 并部署。
+
+4. 展开工具卡片查看写文件和构建过程。部署成功后打开 `https://hello.example.com`。部署卡片可查看实时日志、停止、启动、重启或销毁容器。
+
+支持 Anthropic、OpenAI、DeepSeek、vLLM 和 OpenAI 兼容接口。vLLM 可省略密钥。Base URL 需要从控制面容器内可达，容器中的 `127.0.0.1` 指向容器自身。更换 Provider 或地址时请重新填写密钥。
+
+### 部署规则
+
+- 应用名长度为 1 至 63 个字符，允许小写字母、数字和连字符，首尾必须为字母或数字。不同工作区不能共用同一个应用名。
+- 每个业务容器限制为 1 CPU、512 MiB 内存和 100 个进程。构建上下文遵循 `.dockerignore`，并排除 `.env`、`.env.*`、`.git`、`.pi` 和 `node_modules`。
+- 镜像构建成功后会替换同名旧容器。控制面等待 3 秒，再通过内网请求应用根路径，超时 5 秒，HTTP 2xx 或 3xx 视为成功。健康检查失败会把日志交给 Agent 修复，旧容器不会自动回滚。
+- 点击停止生成会终止该工作区的 Agent 进程组。已提交给 Docker 的任务可能继续运行。
+- 销毁应用会移除容器及匿名卷。删除工作区前须先销毁其应用。删除工作区会删除数据库里的对话记录，磁盘上的源码、pi 会话和构建镜像仍保留。
+
+## 日常运维
+
+以下命令在安装目录执行。Compose 管理控制面和网关，工作区应用由控制面通过 Docker API 单独管理。
+
+```bash
+# 查看服务状态与最近日志
+sudo docker compose --env-file state/compose.env ps
+sudo docker compose --env-file state/compose.env logs --tail 100 -f platform traefik
+
+# 备份并更新源码后，重新构建和启动
+sudo bash install.sh
+```
+
+重复执行安装脚本会复用原有配置。服务采用 `unless-stopped` 重启策略。手动停止的容器需要手动启动。
+
+### 备份和恢复
+
+| 路径 | 内容 |
+| --- | --- |
+| `state/server.env` | 域名、管理员密码、加密主密钥、JWT 签名密钥 |
+| `state/compose.env` | 域名和宿主机 Docker 套接字组 ID，由脚本生成 |
+| `state/data/control.sqlite` | 工作区、模型配置和对话历史 |
+| `state/data/sessions/` | pi 原生会话 |
+| `state/workspaces/` | 按工作区 UUID 存放的项目源码 |
+| `state/certs/acme.json` | ACME 账户、证书和私钥 |
+
+**请将数据库与原始 `state/server.env` 一起备份。** 丢失或替换 `MASTER_KEY` 会导致已有模型密钥和对话无法解密。
+
+1. 选择维护窗口，等待构建结束，使用 `sudo docker compose --env-file state/compose.env stop` 停止控制面和网关。此时公网访问会中断。
+2. 以 root 身份备份整个 `state/`，保留属主和权限。加密并离线保存备份。使用 `sudo docker compose --env-file state/compose.env start` 恢复服务。
+3. 在新主机恢复时，先还原源码和完整的 `state/`，更新 DNS，再执行安装脚本。业务镜像、容器和卷位于宿主机 Docker 中，需要另行备份或重新部署。
+
+## 故障排查
+
+| 现象 | 优先检查 |
+| --- | --- |
+| 安装时域名解析失败 | 在服务器运行 `getent ahostsv4 example.com` 和 `getent ahostsv4 probe.example.com`，确认两者均指向服务器 |
+| 应用运行中但 HTTPS 不可用 | 首次签发证书需要时间。检查 Traefik 日志、域名解析、端口占用及公网 80/443 连通性 |
+| Agent 启动失败 | 查看 platform 日志，检查宿主机是否允许非特权用户命名空间及 bubblewrap 挂载 |
+| 构建成功但健康检查失败 | 展开部署日志，确认进程监听 `0.0.0.0`、端口与部署参数一致、根路径能及时响应 |
+| 登录返回 429 | 等待一分钟再试。网关后的登录请求可能共享同一来源地址的限额 |
+
+## 架构与安全边界
+
+| 组件 | 职责 |
+| --- | --- |
+| [Web](web/src/App.vue) | Vue 3、Vite、Tailwind CSS，通过 SSE 展示对话、工具执行和日志 |
+| [控制面](server/src/app.ts) | Fastify 托管静态页面与 API，使用 Drizzle 和 SQLite 持久化数据 |
+| [Agent 进程池](server/src/services/pi-manager.ts) | 按工作区启动 pi CLI，通过 stdio JSONL 通信，空闲 15 分钟回收 |
+| [部署服务](server/src/services/docker.ts) | 通过 Dockerode 构建镜像、管理容器、注入路由标签并检查健康状态 |
+| [网关](docker-compose.yml) | Traefik v3 监听 80/443，将请求转发到 `paas-net` 内的控制面或应用 |
+
+- 模型密钥和数据库中的聊天历史采用 AES-256-GCM 加密。管理员密码、pi 会话、源码与证书文件仍需单独保护。不要将密钥写入提示词、命令或构建日志。
+- pi 在 bubblewrap 沙箱中运行，可访问当前工作区、会话、选定的模型密钥和临时部署凭据。它与控制面共享网络，不能直接访问 Docker 套接字或控制面的密钥文件。
+- 控制面以 UID 1000 运行，根文件系统只读，移除全部 Linux capabilities。控制面与网关均可访问高权限 Docker API。套接字的只读挂载无法阻止 API 写操作。
+- 为启动嵌套沙箱，控制面放宽了 Docker 默认的 AppArmor 和 systempaths 限制。[seccomp 配置](seccomp.json) 基于 Moby v26.1.5 的 `profiles/seccomp/default.json`，增加了对 `clone`、`unshare`、`mount`、`umount2`、`pivot_root` 和 `sethostname` 的许可。见 [Moby 许可证](LICENSE.moby)。
+
+## 本地开发
+
+使用 Node.js 24 和 npm workspaces。在仓库根目录安装依赖。首次初始化会生成权限为 0600 的 `server/.env`，已有文件时请跳过初始化。
+
+```bash
+npm ci
+npm run init -w server
+npm run build
+npm test
+npm run dev:server
+```
+
+后端默认监听 `http://127.0.0.1:8080` 并托管 `web/dist`。在另一终端运行 `npm run dev` 启动 Vite 热更新。开发代理默认转发 `/api` 到本机后端，可通过 `VIBERUN_API` 修改目标。登录密码见本地 `server/.env`。
+
+默认开发配置可验证登录、模型和工作区 CRUD。未设置 `DOMAIN` 时，聊天生成与应用管理路由不会注册，工作台请求应用列表会返回 404。完整体验请使用 Linux 上的 Compose 安装。
+
+若直接在 Linux 宿主机运行后端，需要安装 `/usr/bin/bwrap`，确保后端能访问 Docker 套接字，创建 `paas-net`，并在 `server/.env` 中设置以下变量。公网访问还需单独配置网关。
+
+```dotenv
+DOMAIN=example.com
+WORKSPACES_DIR=/absolute/path/to/workspaces
+DOCKER_HOST_MODE=1
+PORT=8080
+```
+
+### 集成测试
+
+在已构建并启动的开发实例上，从仓库根目录运行 HTTP 检查。
+
+```bash
+(cd server && node --env-file=.env smoke.mjs)
+```
+
+以下测试仅适用于配置完整的 Linux 宿主机开发实例。它们会实际构建和运行临时应用，清理测试容器及数据库记录后仍会保留镜像和工作目录。pi 测试使用临时本地模型端点。
+
+```bash
+(cd server && node --env-file=.env docker-smoke.mjs)
+(cd server && node --env-file=.env pi-smoke.mjs)
+```
